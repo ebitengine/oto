@@ -70,7 +70,7 @@ var _objc_autoreleasePoolPush func() uintptr
 
 var _objc_autoreleasePoolPop func(pool uintptr)
 
-func initializeOutputLatencyAPI() error {
+func initializeDeviceAPI() error {
 	libobjc, err := purego.Dlopen("/usr/lib/libobjc.A.dylib", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 	if err != nil {
 		return err
