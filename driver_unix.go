@@ -42,6 +42,14 @@ type context struct {
 	err   atomicError
 }
 
+func maxChannelCount() int {
+	return 2
+}
+
+func deviceChannelCount() (int, error) {
+	return 2, nil
+}
+
 func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeInBytes int, applicationName string) (*context, chan struct{}, error) {
 	ctx := &context{
 		mux:   mux.New(sampleRate, channelCount, format),

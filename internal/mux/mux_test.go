@@ -1409,3 +1409,78 @@ func TestSeekPreservesVolumeRamp(t *testing.T) {
 		}
 	}
 }
+
+func float32LEFrames(frameCount int, values []float32) []byte {
+	bs := make([]byte, 0, 4*frameCount*len(values))
+	for range frameCount {
+		for _, v := range values {
+			b := math.Float32bits(v)
+			bs = append(bs, byte(b), byte(b>>8), byte(b>>16), byte(b>>24))
+		}
+	}
+	return bs
+}
+
+func TestMultichannelMixKeepsChannelsApart(t *testing.T) {
+	const frameCount = 64
+	for _, channelCount := range []int{3, 6, 8} {
+		t.Run(fmt.Sprintf("channels=%d", channelCount), func(t *testing.T) {
+			v0 := make([]float32, channelCount)
+			v1 := make([]float32, channelCount)
+			for ch := range channelCount {
+				v0[ch] = float32(ch+1) / 64
+				v1[ch] = -float32(ch+1) / 256
+			}
+
+			m := mux.New(48000, channelCount, mux.FormatFloat32LE)
+			src0 := float32LEFrames(frameCount, v0)
+			src1 := float32LEFrames(frameCount, v1)
+			p0 := newPlayer(t, m, bytes.NewReader(src0))
+			p1 := newPlayer(t, m, bytes.NewReader(src1))
+			p0.Play()
+			p1.Play()
+			waitForBufferedSize(t, p0, len(src0))
+			waitForBufferedSize(t, p1, len(src1))
+
+			buf := make([]float32, frameCount*channelCount)
+			m.ReadFloat32s(buf)
+			for i, got := range buf {
+				ch := i % channelCount
+				if want := v0[ch] + v1[ch]; got != want {
+					t.Fatalf("frame %d, channel %d: got %v; want %v", i/channelCount, ch, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestMultichannelVolumeRampIsPerFrame(t *testing.T) {
+	const (
+		channelCount = 6
+		frameCount   = 64
+	)
+	values := make([]float32, channelCount)
+	for ch := range channelCount {
+		values[ch] = float32(ch+1) / 8
+	}
+
+	m := mux.New(48000, channelCount, mux.FormatFloat32LE)
+	src := float32LEFrames(frameCount, values)
+	p := newPlayer(t, m, bytes.NewReader(src))
+	p.Play()
+	waitForBufferedSize(t, p, len(src))
+	p.SetVolume(0.5)
+
+	buf := make([]float32, frameCount*channelCount)
+	m.ReadFloat32s(buf)
+	for f := range frameCount {
+		rate := float64(f) / frameCount
+		want := 0.5*rate + (1 - rate)
+		for ch := range channelCount {
+			got := float64(buf[f*channelCount+ch] / values[ch])
+			if math.Abs(got-want) > 1e-6 {
+				t.Fatalf("frame %d, channel %d: volume %v; want %v", f, ch, got, want)
+			}
+		}
+	}
+}

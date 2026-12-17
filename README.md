@@ -116,8 +116,8 @@ func main() {
     // Usually 44100 or 48000. Other values might cause distortions in Oto
     op.SampleRate = 44100
 
-    // Number of channels to play sounds from. Either 1 or 2.
-    // 1 is mono sound, and 2 is stereo (most speakers are stereo). 
+    // Number of channels to play sounds from, from 1 to 8.
+    // 1 is mono sound, and 2 is stereo (most speakers are stereo).
     op.ChannelCount = 2
 
     // Format of the source. go-mp3's format is signed 16bit integers.

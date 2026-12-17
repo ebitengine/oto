@@ -17,6 +17,7 @@ package oto_test
 import (
 	"math"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,6 +52,20 @@ func TestDurationToBufferSize(t *testing.T) {
 			sampleRate:   44100,
 			channelCount: 1,
 			want:         1764,
+		},
+		{
+			name:         "5.1",
+			duration:     10 * time.Millisecond,
+			sampleRate:   48000,
+			channelCount: 6,
+			want:         11520,
+		},
+		{
+			name:         "7.1",
+			duration:     10 * time.Millisecond,
+			sampleRate:   48000,
+			channelCount: 8,
+			want:         15360,
 		},
 		{
 			name:         "partial frame",
@@ -181,5 +196,35 @@ func TestDurationToBufferSize(t *testing.T) {
 				t.Errorf("DurationToBufferSize = %d, want %d", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestNewContextRejectsUnsupportedChannelCount(t *testing.T) {
+	counts := []int{-1, 0, 9}
+	for n := oto.MaxChannelCount() + 1; n <= 8; n++ {
+		counts = append(counts, n)
+	}
+	for _, n := range counts {
+		_, _, err := oto.NewContext(&oto.NewContextOptions{
+			SampleRate:   48000,
+			ChannelCount: n,
+		})
+		if err == nil {
+			t.Errorf("NewContext with %d channels returned no error", n)
+			continue
+		}
+		if !strings.Contains(err.Error(), "channel count") {
+			t.Errorf("NewContext with %d channels: got %q; want a channel count error", n, err)
+		}
+	}
+}
+
+func TestDefaultDeviceChannelCount(t *testing.T) {
+	n, err := oto.DefaultDeviceChannelCount()
+	if err != nil {
+		t.Logf("DefaultDeviceChannelCount failed: %v", err)
+	}
+	if n < 1 || n > oto.MaxChannelCount() {
+		t.Errorf("DefaultDeviceChannelCount = %d, want between 1 and %d", n, oto.MaxChannelCount())
 	}
 }
