@@ -50,6 +50,14 @@ func initializeSessionAPI() {
 	}
 }
 
+func maxChannelCount() int {
+	return 2
+}
+
+func deviceChannelCount() (int, error) {
+	return 2, nil
+}
+
 var (
 	classAVAudioSession objc.Class
 	selSharedInstance   objc.SEL

@@ -174,14 +174,6 @@ const timeStampValid = kAudioTimeStampSampleTimeValid | kAudioTimeStampHostTimeV
 
 var theContext *context
 
-func maxChannelCount() int {
-	return 2
-}
-
-func deviceChannelCount() (int, error) {
-	return 2, nil
-}
-
 func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeInBytes int, _ string) (*context, chan struct{}, error) {
 	// defaultOneBufferSizeInBytes is the default buffer size in bytes.
 	//
