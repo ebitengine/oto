@@ -30,6 +30,8 @@ var (
 	contextCreationMutex sync.Mutex
 )
 
+var errUnsupportedChannelCount = errors.New("oto: unsupported channel count")
+
 // Context is the main object in Oto. It interacts with the audio drivers.
 //
 // To play sound with Oto, first create a context. Then use the context to create
@@ -61,8 +63,21 @@ type NewContextOptions struct {
 	// sources with different sample rates at the same time.
 	SampleRate int
 
-	// ChannelCount specifies the number of channels. One channel is mono playback. Two
-	// channels are stereo playback. No other values are supported.
+	// ChannelCount specifies the number of channels, from 1 to 8. It must be set;
+	// 0 makes NewContext return an error.
+	// Each count has a fixed speaker layout, interleaved in this order:
+	//
+	//	1: Mono    FC
+	//	2: Stereo  FL FR
+	//	3: 3.0     FL FR FC
+	//	4: Quad    FL FR BL BR
+	//	5: 5.0     FL FR FC SL SR
+	//	6: 5.1     FL FR FC LFE SL SR
+	//	7: 6.1     FL FR FC LFE BC SL SR
+	//	8: 7.1     FL FR FC LFE BL BR SL SR
+	//
+	// NewContext returns an error if the platform does not support ChannelCount.
+	// See DefaultDeviceChannelCount.
 	ChannelCount int
 
 	// Format specifies the format of sources.
@@ -96,8 +111,11 @@ func NewContext(options *NewContextOptions) (*Context, chan struct{}, error) {
 	if options.SampleRate <= 0 {
 		return nil, nil, fmt.Errorf("oto: sample rate must be positive: %d", options.SampleRate)
 	}
-	if options.ChannelCount != 1 && options.ChannelCount != 2 {
-		return nil, nil, fmt.Errorf("oto: channel count must be 1 or 2: %d", options.ChannelCount)
+	if options.ChannelCount < 1 || options.ChannelCount > 8 {
+		return nil, nil, fmt.Errorf("%w: %d; it must be between 1 and 8", errUnsupportedChannelCount, options.ChannelCount)
+	}
+	if limit := maxChannelCount(); options.ChannelCount > limit {
+		return nil, nil, fmt.Errorf("%w on this platform yet: %d; the maximum is %d", errUnsupportedChannelCount, options.ChannelCount, limit)
 	}
 	if options.BufferSize < 0 {
 		return nil, nil, fmt.Errorf("oto: buffer size must not be negative: %s", options.BufferSize)
@@ -120,6 +138,21 @@ func NewContext(options *NewContextOptions) (*Context, chan struct{}, error) {
 		return nil, nil, err
 	}
 	return &Context{context: ctx}, ready, nil
+}
+
+// DefaultDeviceChannelCount returns the default output device's channel count,
+// limited to what this platform supports. It can be called before NewContext.
+// If the platform's audio API fails to report the default output device, for example
+// because there is no device or the audio server is not running, it returns 2 and
+// that failure as the error.
+// On platforms that cannot query the device yet, it returns 2 and a nil error,
+// so a nil error does not mean the device was queried.
+func DefaultDeviceChannelCount() (int, error) {
+	n, err := deviceChannelCount()
+	if err != nil {
+		return 2, err
+	}
+	return max(1, min(n, maxChannelCount())), nil
 }
 
 func durationToBufferSize(duration time.Duration, sampleRate, channelCount int) (int, error) {

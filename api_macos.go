@@ -17,7 +17,10 @@
 package oto
 
 import (
+	"errors"
+	"fmt"
 	"structs"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -35,6 +38,7 @@ const (
 	kAudioDevicePropertyLatency               = 0x6c746e63 // 'ltnc'
 	kAudioDevicePropertyStreams               = 0x73746d23 // 'stm#'
 	kAudioDevicePropertyNominalSampleRate     = 0x6e737274 // 'nsrt'
+	kAudioDevicePropertyStreamConfiguration   = 0x736c6179 // 'slay'
 	kAudioStreamPropertyLatency               = 0x6c746e63 // 'ltnc'
 )
 
@@ -48,16 +52,63 @@ type _AudioObjectPropertyAddress struct {
 // initializeSessionAPI is a no-op on macOS: AVAudioSession does not exist there.
 func initializeSessionAPI() {}
 
-func initializeOutputLatencyAPI() error {
+var initializeDeviceAPI = sync.OnceValue(func() error {
 	coreaudio, err := purego.Dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 	if err != nil {
 		return err
 	}
 	purego.RegisterLibFunc(&_AudioObjectGetPropertyData, coreaudio, "AudioObjectGetPropertyData")
+	purego.RegisterLibFunc(&_AudioObjectGetPropertyDataSize, coreaudio, "AudioObjectGetPropertyDataSize")
 	return nil
-}
+})
 
 var _AudioObjectGetPropertyData func(inObjectID uint32, inAddress *_AudioObjectPropertyAddress, inQualifierDataSize uint32, inQualifierData unsafe.Pointer, ioDataSize *uint32, outData unsafe.Pointer) uintptr
+
+var _AudioObjectGetPropertyDataSize func(inObjectID uint32, inAddress *_AudioObjectPropertyAddress, inQualifierDataSize uint32, inQualifierData unsafe.Pointer, outDataSize *uint32) uintptr
+
+func maxChannelCount() int {
+	return 8
+}
+
+func deviceChannelCount() (int, error) {
+	if err := initializeDeviceAPI(); err != nil {
+		return 0, err
+	}
+	var device uint32
+	if !audioObjectPropertyData(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, &device) || device == 0 {
+		return 0, errors.New("oto: no default output device")
+	}
+
+	// The stream configuration is an AudioBufferList: a UInt32 count, then 16-byte AudioBuffers
+	// from offset 8, each starting with its UInt32 channel count.
+	address := _AudioObjectPropertyAddress{
+		mSelector: kAudioDevicePropertyStreamConfiguration,
+		mScope:    kAudioObjectPropertyScopeOutput,
+		mElement:  kAudioObjectPropertyElementMain,
+	}
+	var size uint32
+	if osstatus := _AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size); osstatus != noErr {
+		return 0, fmt.Errorf("oto: AudioObjectGetPropertyDataSize failed: %d", osstatus)
+	}
+	errNoChannels := errors.New("oto: the default output device has no output channels")
+	list := make([]uint32, (size+3)/4)
+	if len(list) == 0 {
+		return 0, errNoChannels
+	}
+	if osstatus := _AudioObjectGetPropertyData(device, &address, 0, nil, &size, unsafe.Pointer(&list[0])); osstatus != noErr {
+		return 0, fmt.Errorf("oto: AudioObjectGetPropertyData failed: %d", osstatus)
+	}
+	var n int
+	for i := range int(list[0]) {
+		if j := 2 + 4*i; j < len(list) {
+			n += int(list[j])
+		}
+	}
+	if n == 0 {
+		return 0, errNoChannels
+	}
+	return n, nil
+}
 
 // audioObjectPropertyData reads a property of an audio object into data, and reports whether it succeeded.
 // For a property holding an array, data receives its first element.

@@ -66,6 +66,21 @@ func newAudioQueue(sampleRate, channelCount int, oneBufferSizeInBytes int) (_Aud
 		return 0, nil, audioQueueNewOutputError(osstatus)
 	}
 
+	if channelCount > 2 {
+		layout := _AudioChannelLayout{
+			mChannelLayoutTag:          kAudioChannelLayoutTag_UseChannelDescriptions,
+			mNumberChannelDescriptions: uint32(channelCount),
+		}
+		for i, label := range channelLabels[channelCount] {
+			layout.mChannelDescriptions[i].mChannelLabel = label
+		}
+		size := unsafe.Offsetof(layout.mChannelDescriptions) + uintptr(channelCount)*unsafe.Sizeof(layout.mChannelDescriptions[0])
+		if osstatus := _AudioQueueSetProperty(audioQueue, kAudioQueueProperty_ChannelLayout, unsafe.Pointer(&layout), uint32(size)); osstatus != noErr {
+			_ = _AudioQueueDispose(audioQueue, true)
+			return 0, nil, fmt.Errorf("oto: AudioQueueSetProperty(kAudioQueueProperty_ChannelLayout) failed: %d", osstatus)
+		}
+	}
+
 	bufs := make([]_AudioQueueBufferRef, 0, bufferCount)
 	for len(bufs) < cap(bufs) {
 		var buf _AudioQueueBufferRef
@@ -186,7 +201,8 @@ func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeI
 	if bufferSizeInBytes != 0 {
 		oneBufferSizeInBytes = bufferSizeInBytes / bufferCount
 	} else {
-		oneBufferSizeInBytes = defaultOneBufferSizeInBytes
+		// Keep the same duration as stereo for more channels.
+		oneBufferSizeInBytes = defaultOneBufferSizeInBytes * max(channelCount, 2) / 2
 	}
 	bytesPerSample := channelCount * 4
 	oneBufferSizeInBytes = oneBufferSizeInBytes / bytesPerSample * bytesPerSample
