@@ -59,6 +59,16 @@ func initializeOutputLatencyAPI() error {
 
 var _AudioObjectGetPropertyData func(inObjectID uint32, inAddress *_AudioObjectPropertyAddress, inQualifierDataSize uint32, inQualifierData unsafe.Pointer, ioDataSize *uint32, outData unsafe.Pointer) uintptr
 
+func maxChannelCount() int {
+	// TODO: Support more than 2 channels with CoreAudio.
+	return 2
+}
+
+func deviceChannelCount() (int, error) {
+	// TODO: Query the default output device's channel count with CoreAudio.
+	return 2, nil
+}
+
 // audioObjectPropertyData reads a property of an audio object into data, and reports whether it succeeded.
 // For a property holding an array, data receives its first element.
 func audioObjectPropertyData[T any](object uint32, selector uint32, scope uint32, data *T) bool {
