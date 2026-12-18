@@ -45,6 +45,7 @@ func maxChannelCount() int {
 }
 
 func deviceChannelCount() (int, error) {
+	// TODO: Query the default output device's channel count with WASAPI and WinMM.
 	return 2, nil
 }
 

@@ -65,6 +65,7 @@ func maxChannelCount() int {
 }
 
 func deviceChannelCount() (int, error) {
+	// TODO: Query the default output device's channel count with CoreAudio.
 	return 2, nil
 }
 

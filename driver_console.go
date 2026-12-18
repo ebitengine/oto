@@ -52,6 +52,7 @@ func maxChannelCount() int {
 }
 
 func deviceChannelCount() (int, error) {
+	// TODO: Query the default output device's channel count with the console APIs.
 	return 2, nil
 }
 

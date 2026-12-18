@@ -48,6 +48,7 @@ func maxChannelCount() int {
 }
 
 func deviceChannelCount() (int, error) {
+	// TODO: Query the default output device's channel count with PulseAudio and ALSA.
 	return 2, nil
 }
 
