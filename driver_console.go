@@ -47,6 +47,7 @@ type context struct {
 var theContext *context
 
 func maxChannelCount() int {
+	// TODO: Support more than 2 channels with the console APIs.
 	return 2
 }
 

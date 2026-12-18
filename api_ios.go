@@ -51,6 +51,7 @@ func initializeSessionAPI() {
 }
 
 func maxChannelCount() int {
+	// TODO: Support more than 2 channels with AVAudioSession.
 	return 2
 }
 

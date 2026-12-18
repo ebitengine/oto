@@ -40,6 +40,7 @@ type context struct {
 }
 
 func maxChannelCount() int {
+	// TODO: Support more than 2 channels with WASAPI and WinMM.
 	return 2
 }
 

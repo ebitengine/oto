@@ -52,6 +52,7 @@ type context struct {
 }
 
 func maxChannelCount() int {
+	// TODO: Support more than 2 channels with the Web Audio API.
 	return 2
 }
 

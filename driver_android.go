@@ -30,6 +30,7 @@ type context struct {
 }
 
 func maxChannelCount() int {
+	// TODO: Support more than 2 channels with Oboe.
 	return 2
 }
 

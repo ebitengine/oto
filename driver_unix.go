@@ -43,6 +43,7 @@ type context struct {
 }
 
 func maxChannelCount() int {
+	// TODO: Support more than 2 channels with PulseAudio and ALSA.
 	return 2
 }
 
