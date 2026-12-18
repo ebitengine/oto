@@ -30,6 +30,8 @@ var (
 	contextCreationMutex sync.Mutex
 )
 
+var errUnsupportedChannelCount = errors.New("oto: unsupported channel count")
+
 // Context is the main object in Oto. It interacts with the audio drivers.
 //
 // To play sound with Oto, first create a context. Then use the context to create
@@ -110,10 +112,10 @@ func NewContext(options *NewContextOptions) (*Context, chan struct{}, error) {
 		return nil, nil, fmt.Errorf("oto: sample rate must be positive: %d", options.SampleRate)
 	}
 	if options.ChannelCount < 1 || options.ChannelCount > 8 {
-		return nil, nil, fmt.Errorf("oto: channel count must be between 1 and 8: %d", options.ChannelCount)
+		return nil, nil, fmt.Errorf("%w: %d; it must be between 1 and 8", errUnsupportedChannelCount, options.ChannelCount)
 	}
 	if limit := maxChannelCount(); options.ChannelCount > limit {
-		return nil, nil, fmt.Errorf("oto: channel count %d is not supported on this platform yet; the maximum is %d", options.ChannelCount, limit)
+		return nil, nil, fmt.Errorf("%w on this platform yet: %d; the maximum is %d", errUnsupportedChannelCount, options.ChannelCount, limit)
 	}
 	if options.BufferSize < 0 {
 		return nil, nil, fmt.Errorf("oto: buffer size must not be negative: %s", options.BufferSize)
@@ -143,6 +145,8 @@ func NewContext(options *NewContextOptions) (*Context, chan struct{}, error) {
 // If the platform's audio API fails to report the default output device, for example
 // because there is no device or the audio server is not running, it returns 2 and
 // that failure as the error.
+// On platforms that cannot query the device yet, it returns 2 and a nil error,
+// so a nil error does not mean the device was queried.
 func DefaultDeviceChannelCount() (int, error) {
 	n, err := deviceChannelCount()
 	if err != nil {

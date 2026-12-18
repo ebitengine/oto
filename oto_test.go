@@ -23,9 +23,17 @@ import (
 	"github.com/ebitengine/oto/v3"
 )
 
-var theContext *oto.Context
+var (
+	theContext *oto.Context
+
+	// DefaultDeviceChannelCount must work before a context exists, so its result is taken in TestMain.
+	channelCountBeforeContext    int
+	channelCountBeforeContextErr error
+)
 
 func TestMain(m *testing.M) {
+	channelCountBeforeContext, channelCountBeforeContextErr = oto.DefaultDeviceChannelCount()
+
 	op := &oto.NewContextOptions{}
 	op.SampleRate = 48000
 	op.ChannelCount = 2

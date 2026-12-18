@@ -15,9 +15,9 @@
 package oto_test
 
 import (
+	"errors"
 	"math"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -213,18 +213,27 @@ func TestNewContextRejectsUnsupportedChannelCount(t *testing.T) {
 			t.Errorf("NewContext with %d channels returned no error", n)
 			continue
 		}
-		if !strings.Contains(err.Error(), "channel count") {
-			t.Errorf("NewContext with %d channels: got %q; want a channel count error", n, err)
+		if !errors.Is(err, oto.ErrUnsupportedChannelCount) {
+			t.Errorf("NewContext with %d channels: got %q; want an unsupported channel count error", n, err)
 		}
 	}
 }
 
 func TestDefaultDeviceChannelCount(t *testing.T) {
 	n, err := oto.DefaultDeviceChannelCount()
-	if err != nil {
-		t.Logf("DefaultDeviceChannelCount failed: %v", err)
-	}
-	if n < 1 || n > oto.MaxChannelCount() {
-		t.Errorf("DefaultDeviceChannelCount = %d, want between 1 and %d", n, oto.MaxChannelCount())
+	for _, tt := range []struct {
+		name string
+		n    int
+		err  error
+	}{
+		{"before NewContext", channelCountBeforeContext, channelCountBeforeContextErr},
+		{"after NewContext", n, err},
+	} {
+		if tt.err != nil {
+			t.Logf("DefaultDeviceChannelCount %s failed: %v", tt.name, tt.err)
+		}
+		if tt.n < 1 || tt.n > oto.MaxChannelCount() {
+			t.Errorf("DefaultDeviceChannelCount %s = %d, want between 1 and %d", tt.name, tt.n, oto.MaxChannelCount())
+		}
 	}
 }
