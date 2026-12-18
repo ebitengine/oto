@@ -676,23 +676,24 @@ func signedInt16LEBytes(values ...int16) []byte {
 	return bs
 }
 
-// A volume ramp must not be dropped when fewer samples than the channel count
-// are buffered. With an integer division for the ramp denominator, the
-// denominator became 0 and the whole ramp became NaN, silencing the player.
-func TestVolumeRampWithFewerSamplesThanChannelsDoesNotSilence(t *testing.T) {
+// A volume ramp must not be dropped when only one frame is buffered.
+// With an integer division for the ramp denominator, a buffer with fewer
+// samples than the channel count made the whole ramp NaN, silencing the player.
+func TestVolumeRampWithOneFrameDoesNotSilence(t *testing.T) {
 	const half = 1 << 14
 	m := mux.New(48000, 2, mux.FormatSignedInt16LE)
-	p := newPlayer(t, m, bytes.NewReader(signedInt16LEBytes(half)))
-	p.SetBufferSize(2)
+	p := newPlayer(t, m, bytes.NewReader(signedInt16LEBytes(half, half)))
 	p.Play()
-	waitForBufferedSize(t, p, 2)
+	waitForBufferedSize(t, p, 4)
 	p.SetVolume(0.5)
 
-	buf := make([]float32, 1)
+	buf := make([]float32, 2)
 	m.ReadFloat32s(buf)
-	// The first (and only) sample uses the previous volume, 1.
-	if got := buf[0]; got != 0.5 {
-		t.Errorf("mixed sample: got %v; want 0.5", got)
+	// The first (and only) frame uses the previous volume, 1.
+	for i, got := range buf {
+		if got != 0.5 {
+			t.Errorf("sample %d: got %v; want 0.5", i, got)
+		}
 	}
 }
 
@@ -1481,6 +1482,58 @@ func TestMultichannelVolumeRampIsPerFrame(t *testing.T) {
 			if math.Abs(got-want) > 1e-6 {
 				t.Fatalf("frame %d, channel %d: volume %v; want %v", f, ch, got, want)
 			}
+		}
+	}
+}
+
+// A buffer size that is not a multiple of the frame size leaves a partial frame
+// after a mixer read. The next read must still start at the first channel.
+func TestRefillKeepsFrameBoundaries(t *testing.T) {
+	const (
+		channelCount = 6
+		frameCount   = 4
+	)
+	var src []byte
+	for range frameCount {
+		for ch := range channelCount {
+			src = append(src, byte(128+16*(ch+1)))
+		}
+	}
+
+	m := mux.New(48000, channelCount, mux.FormatUnsignedInt8)
+	p := newPlayer(t, m, bytes.NewReader(src))
+	p.SetBufferSize(8)
+	p.Play()
+
+	buf := make([]float32, 2*channelCount)
+	for frame := range frameCount {
+		waitForBufferedSize(t, p, channelCount)
+		m.ReadFloat32s(buf)
+		for i, got := range buf {
+			var want float32
+			if i < channelCount {
+				want = float32(16*(i+1)) / 128
+			}
+			if got != want {
+				t.Fatalf("read %d, sample %d: got %v; want %v", frame, i, got, want)
+			}
+		}
+	}
+}
+
+func TestBufferSizeSmallerThanFrameStillPlays(t *testing.T) {
+	const channelCount = 6
+	m := mux.New(48000, channelCount, mux.FormatUnsignedInt8)
+	p := newPlayer(t, m, &constReader{value: 192})
+	p.SetBufferSize(1)
+	p.Play()
+	waitForBufferedSize(t, p, channelCount)
+
+	buf := make([]float32, channelCount)
+	m.ReadFloat32s(buf)
+	for i, got := range buf {
+		if got != 0.5 {
+			t.Errorf("sample %d: got %v; want 0.5", i, got)
 		}
 	}
 }
