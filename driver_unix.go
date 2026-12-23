@@ -18,6 +18,7 @@ package oto
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/ebitengine/oto/v3/internal/mux"
 )
@@ -35,8 +36,14 @@ type unixBackend interface {
 var newALSAContext func(sampleRate, channelCount int, mux *mux.Mux, bufferSizeInBytes int) (unixBackend, error)
 
 type context struct {
-	mux     *mux.Mux
+	mux *mux.Mux
+
+	// backend is set once by setBackend, before ready is closed. m guards it until then.
 	backend unixBackend
+
+	// suspended is the state last requested by Suspend or Resume. It is guarded by m.
+	suspended bool
+	m         sync.Mutex
 
 	ready chan struct{}
 	err   atomicError
@@ -54,7 +61,7 @@ func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeI
 
 		pc, err0 := newPulseContext(sampleRate, channelCount, ctx.mux, bufferSizeInBytes, applicationName)
 		if err0 == nil {
-			ctx.backend = pc
+			ctx.setBackend(pc)
 			return
 		}
 
@@ -65,7 +72,7 @@ func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeI
 
 		ac, err1 := newALSAContext(sampleRate, channelCount, ctx.mux, bufferSizeInBytes)
 		if err1 == nil {
-			ctx.backend = ac
+			ctx.setBackend(ac)
 			return
 		}
 
@@ -75,8 +82,25 @@ func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeI
 	return ctx, ctx.ready, nil
 }
 
+// setBackend adopts an initialized backend, suspending it if that was requested in the meantime.
+func (c *context) setBackend(backend unixBackend) {
+	c.m.Lock()
+	defer c.m.Unlock()
+
+	c.backend = backend
+	if c.suspended {
+		c.err.Join(backend.Suspend())
+	}
+}
+
+// Suspend and Resume do not wait for the initialization, which might never finish.
+// Until a backend is ready, they only record the requested state for setBackend.
+
 func (c *context) Suspend() error {
-	<-c.ready
+	c.m.Lock()
+	defer c.m.Unlock()
+
+	c.suspended = true
 	if c.backend != nil {
 		return c.backend.Suspend()
 	}
@@ -84,7 +108,10 @@ func (c *context) Suspend() error {
 }
 
 func (c *context) Resume() error {
-	<-c.ready
+	c.m.Lock()
+	defer c.m.Unlock()
+
+	c.suspended = false
 	if c.backend != nil {
 		return c.backend.Resume()
 	}
