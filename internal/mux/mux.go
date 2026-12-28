@@ -63,7 +63,7 @@ type Mux struct {
 	// returns. It is guarded by cond.L.
 	stopped bool
 
-	// mixed counts the samples ReadFloat32s has mixed.
+	// mixed counts the samples ReadFloat32s and ReadSilence have output.
 	mixed atomic.Int64
 
 	// playedMu guards the driver's last report: frame playedFrame of the mix is
@@ -179,8 +179,8 @@ func (m *Mux) removePlayer(player *playerImpl) {
 }
 
 // SetPlayed reports that frame of the mix is played at time at, where frame 0 is
-// the first frame ReadFloat32s mixed. A driver that reports calls SetPlayed at
-// least once every reportLifetime while playing. A report holds for
+// the first frame ReadFloat32s or ReadSilence output. A driver that reports calls
+// SetPlayed at least once every reportLifetime while playing. A report holds for
 // reportLifetime, and one with at more than maxReportedDelay after the report,
 // or more than reportLifetime before it, is taken as unknown.
 func (m *Mux) SetPlayed(frame int64, at time.Time) {
@@ -257,6 +257,13 @@ func (m *Mux) ReadFloat32s(buf []float32) {
 	}
 	m.mixed.Add(int64(len(buf)))
 	m.signal()
+}
+
+// ReadSilence fills buf with silence, which takes a place in the mix without
+// consuming the players' data.
+func (m *Mux) ReadSilence(buf []float32) {
+	clear(buf)
+	m.mixed.Add(int64(len(buf)))
 }
 
 type Player struct {

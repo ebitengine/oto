@@ -115,6 +115,9 @@ func loadALSA() error {
 type alsaContext struct {
 	channelCount int
 
+	// periodSize is the number of frames written to the device at once.
+	periodSize uint
+
 	suspended bool
 
 	handle uintptr
@@ -157,20 +160,24 @@ func newALSAContextImpl(sampleRate int, channelCount int, mux *mux.Mux, bufferSi
 	if err != nil {
 		return nil, err
 	}
+	c.periodSize = periodSize
 
+	return c, nil
+}
+
+// Start starts writing to the device, or waits for Resume to do so while suspended.
+func (c *alsaContext) Start() {
 	go func() {
 		// The loop only returns when readAndWrite hits a permanent error, so close the
 		// handle here to avoid leaking it after a terminal audio failure.
 		defer _snd_pcm_close(c.handle)
-		buf32 := make([]float32, int(periodSize)*channelCount)
+		buf32 := make([]float32, int(c.periodSize)*c.channelCount)
 		for {
 			if !c.readAndWrite(buf32) {
 				return
 			}
 		}
 	}()
-
-	return c, nil
 }
 
 func (c *alsaContext) openDevice(names []string, sampleRate, channelCount int, bufferSize, periodSize uint) (uint, error) {

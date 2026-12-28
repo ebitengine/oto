@@ -16,6 +16,7 @@ package mux_test
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -239,5 +240,34 @@ func testUnplayedSizeDiscardsWhatIsSentBeforeSeek(t *testing.T) {
 	}
 	if got, want := p.UnplayedSize(), p.BufferedSize(); got != want {
 		t.Errorf("after Seek: UnplayedSize() = %d; want BufferedSize(), %d", got, want)
+	}
+}
+
+func TestUnplayedSizeCountsSilenceBeforeTheData(t *testing.T) {
+	synctest.Test(t, testUnplayedSizeCountsSilenceBeforeTheData)
+}
+
+func testUnplayedSizeCountsSilenceBeforeTheData(t *testing.T) {
+	m := newMux(t)
+	p := newBufferedPlayer(t, m, 960)
+
+	// The silence keeps the data buffered, and fills the whole buffer.
+	buf := slices.Repeat([]float32{1}, 1440*2)
+	m.ReadSilence(buf)
+	for i, v := range buf {
+		if v != 0 {
+			t.Fatalf("sample %d of the silence is %f; want 0", i, v)
+		}
+	}
+	if got, want := p.BufferedSize(), 960*bytesPerFrame; got != want {
+		t.Errorf("BufferedSize is %d after the silence; want %d", got, want)
+	}
+
+	// The data starts at frame 1,440 of the mix, which is played 20 ms from now.
+	readFrames(m, 960)
+	reportPlayed(m)
+	time.Sleep(frameTime(delay + 480))
+	if got, want := p.UnplayedSize(), 480*bytesPerFrame; got != want {
+		t.Errorf("UnplayedSize is %d halfway through the data; want %d", got, want)
 	}
 }
