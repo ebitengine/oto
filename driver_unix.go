@@ -18,25 +18,37 @@ package oto
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/ebitengine/oto/v3/internal/mux"
 )
 
 // unixBackend is the part of a context that talks to the actual audio device.
 type unixBackend interface {
+	// Start starts consuming the mux. It is called once, and might block until the device starts.
+	// Suspend and Resume can be called before and during Start, and must not wait for it.
+	// While suspended, Start must not consume the players' audio.
+	Start()
+
 	Suspend() error
 	Resume() error
 	Err() error
 }
 
-// newALSAContext creates the ALSA fallback backend. driver_alsa_unix.go's init sets it on the
-// platforms where that file is built; it is nil elsewhere (e.g. OpenBSD), in which case only the
-// PulseAudio backend is attempted.
+// newALSAContext creates the ALSA fallback backend without starting it. driver_alsa_unix.go's init
+// sets it on the platforms where that file is built; it is nil elsewhere (e.g. OpenBSD), in which
+// case only the PulseAudio backend is attempted.
 var newALSAContext func(sampleRate, channelCount int, mux *mux.Mux, bufferSizeInBytes int) (unixBackend, error)
 
 type context struct {
-	mux     *mux.Mux
+	mux *mux.Mux
+
+	// backend is set once by startBackend, before ready is closed. m guards it until then.
 	backend unixBackend
+
+	// suspended is the state last requested by Suspend or Resume. It is guarded by m.
+	suspended bool
+	m         sync.Mutex
 
 	ready chan struct{}
 	err   atomicError
@@ -54,7 +66,7 @@ func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeI
 
 		pc, err0 := newPulseContext(sampleRate, channelCount, ctx.mux, bufferSizeInBytes, applicationName)
 		if err0 == nil {
-			ctx.backend = pc
+			ctx.startBackend(pc)
 			return
 		}
 
@@ -65,7 +77,7 @@ func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeI
 
 		ac, err1 := newALSAContext(sampleRate, channelCount, ctx.mux, bufferSizeInBytes)
 		if err1 == nil {
-			ctx.backend = ac
+			ctx.startBackend(ac)
 			return
 		}
 
@@ -75,8 +87,32 @@ func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeI
 	return ctx, ctx.ready, nil
 }
 
+// startBackend adopts and starts a backend. A suspension requested in the meantime is applied
+// before the start, so that the backend does not consume the players' audio.
+func (c *context) startBackend(backend unixBackend) {
+	c.setBackend(backend)
+	// Do not hold m here, as Start might block.
+	backend.Start()
+}
+
+func (c *context) setBackend(backend unixBackend) {
+	c.m.Lock()
+	defer c.m.Unlock()
+
+	c.backend = backend
+	if c.suspended {
+		c.err.Join(backend.Suspend())
+	}
+}
+
+// Suspend and Resume do not wait for the initialization, which might never finish.
+// Until a backend is set, they only record the requested state for setBackend.
+
 func (c *context) Suspend() error {
-	<-c.ready
+	c.m.Lock()
+	defer c.m.Unlock()
+
+	c.suspended = true
 	if c.backend != nil {
 		return c.backend.Suspend()
 	}
@@ -84,7 +120,10 @@ func (c *context) Suspend() error {
 }
 
 func (c *context) Resume() error {
-	<-c.ready
+	c.m.Lock()
+	defer c.m.Unlock()
+
+	c.suspended = false
 	if c.backend != nil {
 		return c.backend.Resume()
 	}

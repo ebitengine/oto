@@ -34,7 +34,9 @@ type pulseContext struct {
 	stream *pulse.PlaybackStream
 
 	suspended bool
-	cond      *sync.Cond
+	// started is set once the server has started the stream. It is guarded by cond.L.
+	started bool
+	cond    *sync.Cond
 
 	// reportGen is guarded by cond.L. It changes on every Suspend, so that a
 	// playback report measured before a Suspend is dropped.
@@ -102,11 +104,23 @@ func newPulseContext(sampleRate int, channelCount int, mux *mux.Mux, bufferSizeI
 		return nil, fmt.Errorf("oto: PulseAudio playback initialization failed: %w", err)
 	}
 	c.stream = stream
-	c.stream.Start()
-
-	go c.reportPlayed()
 
 	return c, nil
+}
+
+// Start starts the stream, and waits until the server has started it.
+func (c *pulseContext) Start() {
+	c.stream.Start()
+	c.setStarted()
+
+	go c.reportPlayed()
+}
+
+func (c *pulseContext) setStarted() {
+	c.cond.L.Lock()
+	defer c.cond.L.Unlock()
+
+	c.started = true
 }
 
 // reportPlayed reports to the mux which frame of the stream is played, every
@@ -170,24 +184,28 @@ func protoTime(t time.Time) proto.Time {
 	}
 }
 
+// read fills buf with the players' audio. While the context is suspended, read
+// blocks, or fills buf with silence if the stream has not started yet, as the
+// server starts the stream only after it gets enough data.
 func (c *pulseContext) read(buf []float32) (int, error) {
-	if err := c.waitUntilResumed(); err != nil {
-		return 0, err
-	}
-
-	c.mux.ReadFloat32s(buf)
-	return len(buf), nil
-}
-
-// waitUntilResumed blocks while the context is suspended.
-func (c *pulseContext) waitUntilResumed() error {
+	// Keep the lock while reading the mux, so that no audio is consumed after
+	// Suspend returns.
 	c.cond.L.Lock()
 	defer c.cond.L.Unlock()
 
-	for c.suspended && c.err.Load() == nil {
+	for c.started && c.suspended && c.err.Load() == nil {
 		c.cond.Wait()
 	}
-	return c.err.Load()
+	if err := c.err.Load(); err != nil {
+		return 0, err
+	}
+
+	if c.suspended {
+		c.mux.ReadSilence(buf)
+	} else {
+		c.mux.ReadFloat32s(buf)
+	}
+	return len(buf), nil
 }
 
 // setSuspended updates the suspended state. Suspending clears the playback
@@ -199,8 +217,11 @@ func (c *pulseContext) setSuspended(suspended bool) error {
 	if err := c.err.Load(); err != nil {
 		return err
 	}
-	if err := c.stream.Error(); err != nil {
-		return fmt.Errorf("oto: PulseAudio error: %w", err)
+	// The stream resets its error without a lock while starting.
+	if c.started {
+		if err := c.stream.Error(); err != nil {
+			return fmt.Errorf("oto: PulseAudio error: %w", err)
+		}
 	}
 
 	c.suspended = suspended
