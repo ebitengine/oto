@@ -42,6 +42,16 @@ type context struct {
 	err   atomicError
 }
 
+func maxChannelCount() int {
+	// TODO: Support more than 2 channels with PulseAudio and ALSA.
+	return 2
+}
+
+func deviceChannelCount() (int, error) {
+	// TODO: Query the default output device's channel count with PulseAudio and ALSA.
+	return 2, nil
+}
+
 func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeInBytes int, applicationName string) (*context, chan struct{}, error) {
 	ctx := &context{
 		mux:   mux.New(sampleRate, channelCount, format),
