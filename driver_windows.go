@@ -17,6 +17,7 @@ package oto
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,15 +26,22 @@ import (
 
 var errDeviceNotFound = errors.New("oto: device not found")
 
-type context struct {
-	sampleRate   int
-	channelCount int
+type windowsBackend interface {
+	// run consumes the mux on its own goroutine. Suspend and Resume
+	// can be called before run, and must not wait for it to start.
+	run()
+	Suspend() error
+	Resume() error
+	Err() error
+}
 
+type context struct {
 	mux *mux.Mux
 
-	wasapiContext *wasapiContext
-	winmmContext  *winmmContext
-	nullContext   *nullContext
+	// m guards the requested state and the handoff to the selected backend.
+	backend   windowsBackend
+	suspended bool
+	m         sync.Mutex
 
 	ready chan struct{}
 	err   atomicError
@@ -41,10 +49,8 @@ type context struct {
 
 func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeInBytes int, _ string) (*context, chan struct{}, error) {
 	ctx := &context{
-		sampleRate:   sampleRate,
-		channelCount: channelCount,
-		mux:          mux.New(sampleRate, channelCount, format),
-		ready:        make(chan struct{}),
+		mux:   mux.New(sampleRate, channelCount, format),
+		ready: make(chan struct{}),
 	}
 	// TODO: Report when the frames are played with ctx.mux.SetPlayed, from the
 	// delay: on WASAPI, the frames written less the position IAudioClock reports;
@@ -56,18 +62,22 @@ func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeI
 
 		xc, err0 := newWASAPIContext(sampleRate, channelCount, ctx.mux, bufferSizeInBytes)
 		if err0 == nil {
-			ctx.wasapiContext = xc
+			ctx.startBackend(xc)
 			return
 		}
 
 		wc, err1 := newWinMMContext(sampleRate, channelCount, ctx.mux, bufferSizeInBytes)
 		if err1 == nil {
-			ctx.winmmContext = wc
+			ctx.startBackend(wc)
 			return
 		}
 
 		if errors.Is(err0, errDeviceNotFound) && errors.Is(err1, errDeviceNotFound) {
-			ctx.nullContext = newNullContext(sampleRate, channelCount, ctx.mux)
+			ctx.startBackend(&nullContext{
+				sampleRate:   sampleRate,
+				channelCount: channelCount,
+				mux:          ctx.mux,
+			})
 			return
 		}
 
@@ -77,30 +87,37 @@ func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeI
 	return ctx, ctx.ready, nil
 }
 
+// startBackend applies any suspension requested during device initialization
+// before the first read from the mux. Device initialization never holds m.
+func (c *context) startBackend(backend windowsBackend) {
+	c.m.Lock()
+	defer c.m.Unlock()
+
+	if c.suspended {
+		c.err.Join(backend.Suspend())
+	}
+	c.backend = backend
+	go backend.run()
+}
+
 func (c *context) Suspend() error {
-	<-c.ready
-	if c.wasapiContext != nil {
-		return c.wasapiContext.Suspend()
-	}
-	if c.winmmContext != nil {
-		return c.winmmContext.Suspend()
-	}
-	if c.nullContext != nil {
-		return c.nullContext.Suspend()
+	c.m.Lock()
+	defer c.m.Unlock()
+
+	c.suspended = true
+	if c.backend != nil {
+		return c.backend.Suspend()
 	}
 	return nil
 }
 
 func (c *context) Resume() error {
-	<-c.ready
-	if c.wasapiContext != nil {
-		return c.wasapiContext.Resume()
-	}
-	if c.winmmContext != nil {
-		return c.winmmContext.Resume()
-	}
-	if c.nullContext != nil {
-		return c.nullContext.Resume()
+	c.m.Lock()
+	defer c.m.Unlock()
+
+	c.suspended = false
+	if c.backend != nil {
+		return c.backend.Resume()
 	}
 	return nil
 }
@@ -116,38 +133,31 @@ func (c *context) Err() error {
 		return nil
 	}
 
-	if c.wasapiContext != nil {
-		return c.wasapiContext.Err()
-	}
-	if c.winmmContext != nil {
-		return c.winmmContext.Err()
-	}
-	if c.nullContext != nil {
-		return c.nullContext.Err()
+	// The backend is set once, before ready is closed.
+	if c.backend != nil {
+		return c.backend.Err()
 	}
 	return nil
 }
 
 type nullContext struct {
+	sampleRate   int
+	channelCount int
+	mux          *mux.Mux
+
 	suspended atomic.Bool
 }
 
-func newNullContext(sampleRate int, channelCount int, mux *mux.Mux) *nullContext {
-	c := &nullContext{}
-	go c.loop(sampleRate, channelCount, mux)
-	return c
-}
-
-func (c *nullContext) loop(sampleRate int, channelCount int, mux *mux.Mux) {
+func (c *nullContext) run() {
 	var buf32 [4096]float32
-	sleep := time.Duration(float64(time.Second) * float64(len(buf32)) / float64(channelCount) / float64(sampleRate))
+	sleep := time.Duration(float64(time.Second) * float64(len(buf32)) / float64(c.channelCount) / float64(c.sampleRate))
 	for {
 		if c.suspended.Load() {
 			time.Sleep(time.Second)
 			continue
 		}
 
-		mux.ReadFloat32s(buf32[:])
+		c.mux.ReadFloat32s(buf32[:])
 		time.Sleep(sleep)
 	}
 }

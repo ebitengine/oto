@@ -106,13 +106,13 @@ func newWinMMContext(sampleRate, channelCount int, mux *mux.Mux, bufferSizeInByt
 	}
 	theWinMMContext = c
 
-	if err := c.start(); err != nil {
+	if err := c.initialize(); err != nil {
 		return nil, err
 	}
 	return c, nil
 }
 
-func (c *winmmContext) start() error {
+func (c *winmmContext) initialize() error {
 	const bitsPerSample = 32
 	nBlockAlign := c.channelCount * bitsPerSample / 8
 	f := &_WAVEFORMATEX{
@@ -163,7 +163,6 @@ func (c *winmmContext) start() error {
 	}
 
 	c.buf32 = make([]float32, headerBufferSize/4)
-	go c.loop()
 
 	return nil
 }
@@ -225,18 +224,22 @@ func (c *winmmContext) waitUntilHeaderAvailable() bool {
 	return c.err.Load() == nil && c.loopEndCh == nil
 }
 
-func (c *winmmContext) loop() {
+func (c *winmmContext) waitUntilResumed() {
+	c.suspendedCond.L.Lock()
+	defer c.suspendedCond.L.Unlock()
+	for c.suspended {
+		c.suspendedCond.Wait()
+	}
+}
+
+func (c *winmmContext) run() {
 	defer func() {
 		if err := c.closeLoop(); err != nil {
 			c.err.Join(err)
 		}
 	}()
 	for {
-		c.suspendedCond.L.Lock()
-		for c.suspended {
-			c.suspendedCond.Wait()
-		}
-		c.suspendedCond.L.Unlock()
+		c.waitUntilResumed()
 
 		if !c.waitUntilHeaderAvailable() {
 			return

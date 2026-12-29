@@ -171,7 +171,7 @@ func newWASAPIContext(sampleRate, channelCount int, mux *mux.Mux, bufferSizeInBy
 	}
 	c.sampleReadyEvent = ev
 
-	if err := c.start(); err != nil {
+	if err := c.initialize(); err != nil {
 		return nil, err
 	}
 
@@ -212,14 +212,6 @@ func (c *wasapiContext) isDeviceSwitched() (bool, error) {
 	})
 
 	return switched, cerr
-}
-
-func (c *wasapiContext) start() error {
-	if err := c.initialize(); err != nil {
-		return err
-	}
-	go c.run()
-	return nil
 }
 
 func (c *wasapiContext) initialize() error {
