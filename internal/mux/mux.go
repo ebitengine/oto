@@ -386,6 +386,8 @@ func (p *playerImpl) setBufferSize(bufferSize int) {
 	if bufferSize == 0 {
 		p.bufferSize = p.mux.defaultBufferSize()
 	}
+	// The buffer must hold at least one frame, as only whole frames are mixed.
+	p.bufferSize = max(p.bufferSize, p.mux.bytesPerFrame())
 }
 
 var theBufPool = sync.Pool{
@@ -711,11 +713,11 @@ func (p *playerImpl) buffered() int {
 	return len(p.buf) - p.readPos
 }
 
-// drained reports whether the source has ended and the buffer has no whole sample left.
+// drained reports whether the source has ended and the buffer has no whole frame left.
 //
 // When drained is called, the mutex m must be locked.
 func (p *playerImpl) drained() bool {
-	return p.eof && p.buffered() < p.mux.format.ByteLength()
+	return p.eof && p.buffered() < p.mux.bytesPerFrame()
 }
 
 // readBufferAndAdd adds the player's buffered data to buf, which goes into the
@@ -731,16 +733,13 @@ func (p *playerImpl) readBufferAndAdd(buf []float32, start int64) int {
 
 	format := p.mux.format
 	bitDepthInBytes := format.ByteLength()
-	n := min(p.buffered()/bitDepthInBytes, len(buf))
+	channelCount := p.mux.channelCount
+	// Mix only whole frames so that the next read starts at the first channel.
+	frames := min(p.buffered()/p.mux.bytesPerFrame(), len(buf)/channelCount)
+	n := frames * channelCount
 
 	prevVolume := float32(p.prevVolume)
 	volume := float32(p.volume)
-
-	channelCount := p.mux.channelCount
-	// The division must be done on floats, or a buffer with fewer samples than
-	// channels makes rateDenom 0 and the ramp rate 0/0, i.e. NaN, silencing the
-	// whole ramp.
-	rateDenom := float32(n) / float32(channelCount)
 
 	src := p.buf[p.readPos : p.readPos+n*bitDepthInBytes]
 
@@ -762,7 +761,7 @@ func (p *playerImpl) readBufferAndAdd(buf []float32, start int64) int {
 		if volume == prevVolume {
 			s = v * volume
 		} else {
-			rate := float32(i/channelCount) / rateDenom
+			rate := float32(i/channelCount) / float32(frames)
 			if rate > 1 {
 				rate = 1
 			}
@@ -792,7 +791,7 @@ func (p *playerImpl) readBufferAndAdd(buf []float32, start int64) int {
 		p.readPos = 0
 	}
 
-	// A trailing partial sample can never be played and is dropped.
+	// A trailing partial frame can never be played and is dropped.
 	if p.drained() {
 		p.returnBufferToPool()
 		p.state = playerPaused
@@ -888,15 +887,15 @@ func (p *playerImpl) finishSourceRead(buf *[]byte, gen, n int, err error) int {
 	return n
 }
 
-// reportSourceErrorIfDrainedImpl reports the pending source error if no whole sample is buffered.
+// reportSourceErrorIfDrainedImpl reports the pending source error if no whole frame is buffered.
 //
 // When reportSourceErrorIfDrainedImpl is called, the mutex m must be locked.
 func (p *playerImpl) reportSourceErrorIfDrainedImpl() {
 	if p.srcErr == nil {
 		return
 	}
-	// A trailing partial sample is never played.
-	if p.buffered() >= p.mux.format.ByteLength() {
+	// A trailing partial frame is never played.
+	if p.buffered() >= p.mux.bytesPerFrame() {
 		return
 	}
 	err := p.srcErr
@@ -923,11 +922,15 @@ func (p *playerImpl) returnBufferToPool() {
 
 // TODO: The term 'buffer' is confusing. Name each buffer with good terms.
 
+func (m *Mux) bytesPerFrame() int {
+	return m.channelCount * m.format.ByteLength()
+}
+
 // defaultBufferSize returns the default size of the buffer for the audio source.
 // The mux loop reads the source into this buffer, and ReadFloat32s consumes it.
 func (m *Mux) defaultBufferSize() int {
-	bytesPerSample := m.channelCount * m.format.ByteLength()
-	s := m.sampleRate * bytesPerSample / 2 // 0.5[s]
-	// Align s in multiples of bytes per sample, or a buffer could have extra bytes.
-	return s / bytesPerSample * bytesPerSample
+	bytesPerFrame := m.bytesPerFrame()
+	s := m.sampleRate * bytesPerFrame / 2 // 0.5[s]
+	// Align s in multiples of bytes per frame, or a buffer could have extra bytes.
+	return s / bytesPerFrame * bytesPerFrame
 }

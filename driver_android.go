@@ -29,6 +29,16 @@ type context struct {
 	m sync.Mutex
 }
 
+func maxChannelCount() int {
+	// TODO: Support more than 2 channels with Oboe.
+	return 2
+}
+
+func deviceChannelCount() (int, error) {
+	// TODO: Query the default output device's channel count with Oboe.
+	return 2, nil
+}
+
 func newContext(sampleRate int, channelCount int, format mux.Format, bufferSizeInBytes int, _ string) (*context, chan struct{}, error) {
 	ready := make(chan struct{})
 

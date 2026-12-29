@@ -18,6 +18,8 @@ import (
 	"bytes"
 	"testing"
 	"time"
+
+	"github.com/ebitengine/oto/v3"
 )
 
 // Suspend and Resume return before the audio device is actually paused or resumed,
@@ -65,5 +67,21 @@ func TestUnplayedSizeCountsWhatIsSent(t *testing.T) {
 			return
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestChannelLabels(t *testing.T) {
+	for n := 3; n <= 8; n++ {
+		labels := oto.ChannelLabels[n]
+		if len(labels) != n {
+			t.Errorf("%d channels: got %d labels", n, len(labels))
+		}
+		seen := map[uint32]bool{}
+		for i, label := range labels {
+			if label == 0 || seen[label] {
+				t.Errorf("%d channels: label %d is unused or repeated: %d", n, i, label)
+			}
+			seen[label] = true
+		}
 	}
 }

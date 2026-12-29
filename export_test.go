@@ -14,4 +14,9 @@
 
 package oto
 
-var DurationToBufferSize = durationToBufferSize
+var (
+	DurationToBufferSize = durationToBufferSize
+	MaxChannelCount      = maxChannelCount
+
+	ErrUnsupportedChannelCount = errUnsupportedChannelCount
+)

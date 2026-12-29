@@ -30,7 +30,19 @@ var (
 	sampleRate   = flag.Int("samplerate", 48000, "sample rate")
 	channelCount = flag.Int("channelcount", 2, "number of channels")
 	format       = flag.String("format", "s16le", "source format (u8, s16le, or f32le)")
+	speakerTest  = flag.Bool("speakertest", false, "play a tone on each channel in turn and print the speaker's name")
 )
+
+var speakerNames = [][]string{
+	1: {"front center"},
+	2: {"front left", "front right"},
+	3: {"front left", "front right", "front center"},
+	4: {"front left", "front right", "back left", "back right"},
+	5: {"front left", "front right", "front center", "side left", "side right"},
+	6: {"front left", "front right", "front center", "low frequency", "side left", "side right"},
+	7: {"front left", "front right", "front center", "low frequency", "back center", "side left", "side right"},
+	8: {"front left", "front right", "front center", "low frequency", "back left", "back right", "side left", "side right"},
+}
 
 type SineWave struct {
 	freq   float64
@@ -38,6 +50,7 @@ type SineWave struct {
 	pos    int64
 
 	channelCount int
+	channel      int // -1 for all channels
 	format       oto.Format
 
 	remaining []byte
@@ -63,6 +76,7 @@ func NewSineWave(freq float64, duration time.Duration, channelCount int, format 
 		freq:         freq,
 		length:       l,
 		channelCount: channelCount,
+		channel:      -1,
 		format:       format,
 	}
 }
@@ -98,8 +112,9 @@ func (s *SineWave) Read(buf []byte) (int, error) {
 	switch s.format {
 	case oto.FormatFloat32LE:
 		for i := 0; i < len(buf)/num; i++ {
-			bs := math.Float32bits(float32(math.Sin(2*math.Pi*float64(p)/length) * 0.3))
-			for ch := 0; ch < *channelCount; ch++ {
+			v := math.Sin(2*math.Pi*float64(p)/length) * 0.3
+			for ch := 0; ch < s.channelCount; ch++ {
+				bs := math.Float32bits(float32(s.gain(ch) * v))
 				buf[num*i+4*ch] = byte(bs)
 				buf[num*i+1+4*ch] = byte(bs >> 8)
 				buf[num*i+2+4*ch] = byte(bs >> 16)
@@ -110,8 +125,9 @@ func (s *SineWave) Read(buf []byte) (int, error) {
 	case oto.FormatUnsignedInt8:
 		for i := 0; i < len(buf)/num; i++ {
 			const max = 127
-			b := int(math.Sin(2*math.Pi*float64(p)/length) * 0.3 * max)
-			for ch := 0; ch < *channelCount; ch++ {
+			v := math.Sin(2*math.Pi*float64(p)/length) * 0.3 * max
+			for ch := 0; ch < s.channelCount; ch++ {
+				b := int(s.gain(ch) * v)
 				buf[num*i+ch] = byte(b + 128)
 			}
 			p++
@@ -119,8 +135,9 @@ func (s *SineWave) Read(buf []byte) (int, error) {
 	case oto.FormatSignedInt16LE:
 		for i := 0; i < len(buf)/num; i++ {
 			const max = 32767
-			b := int16(math.Sin(2*math.Pi*float64(p)/length) * 0.3 * max)
-			for ch := 0; ch < *channelCount; ch++ {
+			v := math.Sin(2*math.Pi*float64(p)/length) * 0.3 * max
+			for ch := 0; ch < s.channelCount; ch++ {
+				b := int16(s.gain(ch) * v)
 				buf[num*i+2*ch] = byte(b)
 				buf[num*i+1+2*ch] = byte(b >> 8)
 			}
@@ -140,6 +157,13 @@ func (s *SineWave) Read(buf []byte) (int, error) {
 		return n, io.EOF
 	}
 	return n, nil
+}
+
+func (s *SineWave) gain(ch int) float64 {
+	if s.channel < 0 || s.channel == ch {
+		return 1
+	}
+	return 0
 }
 
 func play(context *oto.Context, freq float64, duration time.Duration, channelCount int, format oto.Format) *oto.Player {
@@ -178,6 +202,10 @@ func run() error {
 		return err
 	}
 
+	if *speakerTest {
+		return runSpeakerTest(c, op.ChannelCount, op.Format)
+	}
+
 	var wg sync.WaitGroup
 	var players []*oto.Player
 	var m sync.Mutex
@@ -213,6 +241,24 @@ func run() error {
 	// Keep the players alive so that they are not garbage-collected.
 	runtime.KeepAlive(players)
 
+	return nil
+}
+
+func runSpeakerTest(c *oto.Context, channelCount int, format oto.Format) error {
+	n, err := oto.DefaultDeviceChannelCount()
+	fmt.Printf("default device channel count: %d (error: %v)\n", n, err)
+
+	for ch := range channelCount {
+		fmt.Printf("channel %d: %s\n", ch+1, speakerNames[channelCount][ch])
+		s := NewSineWave(440, time.Second, channelCount, format)
+		s.channel = ch
+		p := c.NewPlayer(s)
+		p.Play()
+		for p.IsPlaying() {
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 	return nil
 }
 

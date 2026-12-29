@@ -19,3 +19,5 @@ package oto
 func (c *Context) SuspendRequestedForTesting() bool {
 	return c.context.toSuspend.Load()
 }
+
+var ChannelLabels = channelLabels

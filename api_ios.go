@@ -50,6 +50,16 @@ func initializeSessionAPI() {
 	}
 }
 
+func maxChannelCount() int {
+	// TODO: Support more than 2 channels with AVAudioSession.
+	return 2
+}
+
+func deviceChannelCount() (int, error) {
+	// TODO: Query the default output device's channel count with AVAudioSession.
+	return 2, nil
+}
+
 var (
 	classAVAudioSession objc.Class
 	selSharedInstance   objc.SEL
@@ -60,7 +70,7 @@ var _objc_autoreleasePoolPush func() uintptr
 
 var _objc_autoreleasePoolPop func(pool uintptr)
 
-func initializeOutputLatencyAPI() error {
+func initializeDeviceAPI() error {
 	libobjc, err := purego.Dlopen("/usr/lib/libobjc.A.dylib", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 	if err != nil {
 		return err

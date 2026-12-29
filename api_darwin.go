@@ -62,6 +62,50 @@ type _AudioStreamBasicDescription struct {
 }
 
 const (
+	kAudioQueueProperty_ChannelLayout = 0x6171636c // 'aqcl'
+
+	kAudioChannelLayoutTag_UseChannelDescriptions = 0
+
+	kAudioChannelLabel_Left              = 1
+	kAudioChannelLabel_Right             = 2
+	kAudioChannelLabel_Center            = 3
+	kAudioChannelLabel_LFEScreen         = 4
+	kAudioChannelLabel_LeftSurround      = 5
+	kAudioChannelLabel_RightSurround     = 6
+	kAudioChannelLabel_CenterSurround    = 9
+	kAudioChannelLabel_RearSurroundLeft  = 33
+	kAudioChannelLabel_RearSurroundRight = 34
+)
+
+// channelLabels is the CoreAudio label of each channel, indexed by the channel count.
+// The surround labels follow CoreAudio's own layouts: the side speakers are LeftSurround and RightSurround,
+// and the back speakers of 7.1 are RearSurroundLeft and RearSurroundRight.
+var channelLabels = [...][]uint32{
+	3: {kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center},
+	4: {kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround},
+	5: {kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center, kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround},
+	6: {kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center, kAudioChannelLabel_LFEScreen, kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround},
+	7: {kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center, kAudioChannelLabel_LFEScreen, kAudioChannelLabel_CenterSurround, kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround},
+	8: {kAudioChannelLabel_Left, kAudioChannelLabel_Right, kAudioChannelLabel_Center, kAudioChannelLabel_LFEScreen, kAudioChannelLabel_RearSurroundLeft, kAudioChannelLabel_RearSurroundRight, kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround},
+}
+
+type _AudioChannelDescription struct {
+	_             structs.HostLayout
+	mChannelLabel uint32
+	mChannelFlags uint32
+	mCoordinates  [3]float32
+}
+
+// _AudioChannelLayout has a fixed-size array in place of the C struct's variable-length one.
+type _AudioChannelLayout struct {
+	_                          structs.HostLayout
+	mChannelLayoutTag          uint32
+	mChannelBitmap             uint32
+	mNumberChannelDescriptions uint32
+	mChannelDescriptions       [8]_AudioChannelDescription
+}
+
+const (
 	kAudioTimeStampSampleTimeValid = 1 << 0
 	kAudioTimeStampHostTimeValid   = 1 << 1
 )
@@ -131,6 +175,7 @@ func initializeAPI() error {
 	purego.RegisterLibFunc(&_AudioQueuePause, toolbox, "AudioQueuePause")
 	purego.RegisterLibFunc(&_AudioQueueDispose, toolbox, "AudioQueueDispose")
 	purego.RegisterLibFunc(&_AudioQueueGetCurrentTime, toolbox, "AudioQueueGetCurrentTime")
+	purego.RegisterLibFunc(&_AudioQueueSetProperty, toolbox, "AudioQueueSetProperty")
 
 	system, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 	if err != nil {
@@ -143,7 +188,7 @@ func initializeAPI() error {
 	}
 
 	initializeSessionAPI()
-	if err := initializeOutputLatencyAPI(); err != nil {
+	if err := initializeDeviceAPI(); err != nil {
 		return err
 	}
 
@@ -173,6 +218,8 @@ var _AudioQueuePause func(inAQ _AudioQueueRef) uintptr
 var _AudioQueueDispose func(inAQ _AudioQueueRef, inImmediate bool) uintptr
 
 var _AudioQueueGetCurrentTime func(inAQ _AudioQueueRef, inTimeline uintptr, outTimeStamp *_AudioTimeStamp, outTimelineDiscontinuity uintptr) uintptr
+
+var _AudioQueueSetProperty func(inAQ _AudioQueueRef, inID uint32, inData unsafe.Pointer, inDataSize uint32) uintptr
 
 var _mach_absolute_time func() uint64
 
