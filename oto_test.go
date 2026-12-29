@@ -17,6 +17,7 @@ package oto_test
 import (
 	"bytes"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -50,6 +51,10 @@ func TestEmptyPlayer(t *testing.T) {
 
 // Issue #258
 func TestSetBufferSize(t *testing.T) {
+	if (runtime.GOOS == "linux" || runtime.GOOS == "windows") && os.Getenv("GITHUB_ACTIONS") == "true" {
+		t.Skip("Waiting for playback to finish can time out on GitHub Actions (#259)")
+	}
+
 	for range 10 {
 		bs := bytes.NewReader(make([]byte, 512))
 		p := theContext.NewPlayer(bs)
